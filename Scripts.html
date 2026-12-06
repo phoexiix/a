@@ -1,5 +1,11 @@
 <script>
-const state={tables:{},dormId:'',page:'dashboard',editingTable:'',editingId:''};
+const state={tables:{},dormId:'',page:'dashboard',editingTable:'',editingId:'',busy:false};
+function setBusy(on,message='กำลังดำเนินการ...'){
+ state.busy=on;
+ const layer=document.getElementById('processing');
+ if(layer){layer.classList.toggle('hidden',!on);document.getElementById('processingText').textContent=message;}
+ document.querySelectorAll('button').forEach(b=>{if(on){b.dataset.wasDisabled=b.disabled?'1':'0';b.disabled=true}else if(b.dataset.wasDisabled!==undefined){b.disabled=b.dataset.wasDisabled==='1';delete b.dataset.wasDisabled;}});
+}
 const cfg={
 dormitories:{title:'หอพัก',fields:[f('dormitory_name','ชื่อหอพัก','text',1),f('address','ที่อยู่','text',1),f('phone','เบอร์โทร'),f('manager_name','ชื่อผู้ดูแล'),f('note','หมายเหตุ','textarea',1)]},
 rooms:{title:'ห้องพัก',fields:[f('room_number','เลขห้อง','text',0,1),f('floor','ชั้น'),f('room_type','ประเภทห้อง'),f('monthly_rent','ค่าเช่ารายเดือน','number'),f('water_rate','ค่าน้ำต่อหน่วย','number'),f('electric_rate','ค่าไฟต่อหน่วย','number'),f('status','สถานะ','select',0,0,['ว่าง','มีผู้พัก','ปิดปรับปรุง']),f('note','หมายเหตุ','textarea',1)]},
@@ -21,7 +27,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  ['roomFilter','residentFilter','paymentFilter'].forEach(id=>document.getElementById(id).addEventListener('input',renderAll));
  load();
 });
-function load(){google.script.run.withFailureHandler(fail).withSuccessHandler(d=>{state.tables=d.tables;state.dormId=d.selectedDormitoryId;renderDormSelect();renderAll()}).getBootstrap()}
+function load(){if(state.busy)return;setBusy(true,'กำลังโหลดข้อมูล...');google.script.run.withFailureHandler(e=>{setBusy(false);fail(e)}).withSuccessHandler(d=>{state.tables=d.tables;state.dormId=d.selectedDormitoryId;renderDormSelect();renderAll();setBusy(false)}).getBootstrap()}
 function fail(e){toast(e.message||String(e))}
 function renderDormSelect(){let s=document.getElementById('dormSelect');s.innerHTML=(state.tables.dormitories||[]).map(d=>`<option value="${esc(d.dormitory_id)}">${esc(d.dormitory_name)}</option>`).join('');s.value=state.dormId}
 function rows(t){return (state.tables[t]||[]).filter(x=>t==='dormitories'||x.dormitory_id===state.dormId)}
@@ -56,8 +62,9 @@ function submitForm(e){e.preventDefault();let data=Object.fromEntries(new FormDa
  if(t==='residents'&&data.prefix)data.full_name=data.prefix+data.first_name+' '+data.last_name;
  if(t==='utilities'){data.electric_units=Math.max(0,num(data.electric_current)-num(data.electric_previous));data.water_units=Math.max(0,num(data.water_current)-num(data.water_previous));data.electric_amount=num(data.electric_units)*num(data.electric_rate);data.water_amount=num(data.water_units)*num(data.water_rate)}
  if(t==='payments'&&!data.total_amount)data.total_amount=['rent_amount','water_amount','electric_amount','other_amount'].reduce((s,k)=>s+num(data[k]),0);
- let btn=document.getElementById('saveBtn');btn.disabled=true;btn.textContent='กำลังบันทึก...';google.script.run.withFailureHandler(e=>{btn.disabled=false;btn.textContent='บันทึกข้อมูล';fail(e)}).withSuccessHandler(()=>{closeModal();toast('บันทึกข้อมูลเรียบร้อย');load()}).saveRecord(t,data)}
-function deleteRecord(t,id){if(!confirm('ยืนยันลบรายการนี้?'))return;google.script.run.withFailureHandler(fail).withSuccessHandler(()=>{toast('ลบข้อมูลแล้ว');load()}).deleteRecord(t,id)}
+ if(state.busy)return;setBusy(true,'กำลังบันทึกข้อมูล...');let btn=document.getElementById('saveBtn');btn.textContent='กำลังบันทึก...';google.script.run.withFailureHandler(e=>{setBusy(false);btn.textContent='บันทึกข้อมูล';fail(e)}).withSuccessHandler(()=>{closeModal();toast('บันทึกข้อมูลเรียบร้อย');loadAfterAction()}).saveRecord(t,data)}
+function loadAfterAction(){google.script.run.withFailureHandler(e=>{setBusy(false);fail(e)}).withSuccessHandler(d=>{state.tables=d.tables;state.dormId=d.selectedDormitoryId;renderDormSelect();renderAll();setBusy(false)}).getBootstrap()}
+function deleteRecord(t,id){if(state.busy||!confirm('ยืนยันลบรายการนี้?'))return;setBusy(true,'กำลังลบข้อมูล...');google.script.run.withFailureHandler(e=>{setBusy(false);fail(e)}).withSuccessHandler(()=>{toast('ลบข้อมูลแล้ว');loadAfterAction()}).deleteRecord(t,id)}
 function actions(t,id){return `<div class="actions"><button class="mini" onclick="editRecord('${t}','${esc(id)}')">แก้ไข</button><button class="mini del" onclick="deleteRecord('${t}','${esc(id)}')">ลบ</button></div>`}
 function availableRooms(includeCurrent=false){return rows('rooms').filter(r=>r.status==='ว่าง'||(includeCurrent&&r.room_id===document.querySelector('[name=room_id]')?.value))}
 function fullName(r){return [r.prefix,r.first_name,r.last_name].filter(Boolean).join(' ')||r.full_name||'-'}
